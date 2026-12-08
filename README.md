@@ -1,66 +1,48 @@
-# Airbox MS9 · panel de simulaciones
+# MS9 Airbox CFD Optimization & Simulation Panel
 
-Mismo esquema que los launchers del Go2, del B2 y el Performance Lab de Formula Student:
-un panel web local que corre en **Windows** con el Python de Isaac Sim (solo biblioteca estándar),
-y el cálculo (OpenFOAM) en **WSL Ubuntu-24.04**, oculto y sin ventanas.
+Parametric CAD, Design of Experiments (DoE), Bayesian optimization, and OpenFOAM CFD simulation pipeline for the **MOTO-MAQLAB-UC3M** **MotoStudent IX (MS9)** prototype motorcycle intake airbox.
 
-| Launcher | Puerto |
+A lightweight local web dashboard runs on **Windows** (Python standard library, port `8780`) with an interactive **Three.js** 3D geometry viewer, while parametric CAD generation (**CadQuery**), meshing (`snappyHexMesh`), and steady-state RANS CFD solving (**OpenFOAM**, *k-ω* SST) execute automatically in **WSL Ubuntu 24.04**.
+
+## Key Features
+
+- **Parametric Airbox Geometry (`app/geom.py`, `app/conducto.py`):** Automated CadQuery generation of plenum, intake duct, and runner geometries exported to STL/STEP in both airbox and motorcycle coordinate frames.
+- **Automated OpenFOAM Workflow (`app/runcase.py`, `app/template/`, `app/ofpost.py`):** Reproducible `blockMesh` + `snappyHexMesh` meshing and fixed-decomposition MPI RANS solving, with automated pressure-drop and flow-uniformity post-processing (`app/metrics.py`).
+- **DoE & Bayesian Optimization (`app/doe.py`, `app/optim.py`, `app/estudio.py`):** Queued case management (`cola/`) supporting design-of-experiments sweeps and Bayesian optimization to minimize total intake pressure loss.
+- **Local Web Dashboard & 3D Viewer (`app/panel.py`, `app/vista.py`, `app/static/`):** Queue monitoring, live system/WSL RAM gauges, process controls, and a Three.js viewer displaying the airbox inside the surrounding chassis, engine, fairing, and subframe STLs.
+- **Resource-Aware Coexistence:** OpenFOAM runs at `nice 19` in an isolated WSL Python environment (`~/airbox_env`), detects concurrent heavy workloads (e.g., Isaac Sim / ROS 2), and throttles parallel cases without changing per-case MPI decomposition so results remain strictly comparable.
+
+## Reference & Optimization Results
+
+Exported geometries in [`cad/`](cad/) show the progression from the reference baseline to the Bayesian-optimized designs (same fixed 4-process MPI decomposition for mesh comparability):
+
+| Case | Total Pressure Drop | Exported CAD (`cad/`) |
+| --- | --- | --- |
+| Reference baseline (`D_ref`, coarse, 295k cells) | **58.3 Pa** (36.7 Pa to throttle) | — |
+| Reference variant (`variante_D_ref2`) | **57.2 Pa** | `variante_D_ref2_57.2Pa_*.{stl,step}` |
+| Bayesian-optimized (base bounds) | **53.1 Pa** | `mejor_base_bayes_s1_21_53.1Pa_*.{stl,step}` |
+| Bayesian-optimized (expanded bounds) | **52.1 Pa** | `mejor_ampliado_amp_bayes_s1_20_52.1Pa_*.{stl,step}` |
+
+## Repository Structure
+
+| Path | Description |
 | --- | --- |
-| Go2 | 8765 |
-| B2 (PATROL) | 8770 |
-| Performance Lab (FS) | 8090 |
-| **Airbox MS9** | **8780** |
+| `app/` | Windows web dashboard (`panel.py`, `lanzador.py`), WSL worker scripts, CadQuery geometry (`geom.py`, `conducto.py`), DoE/Bayesian optimizer (`doe.py`, `optim.py`, `estudio.py`), OpenFOAM runner/post-processing (`runcase.py`, `ofpost.py`, `metrics.py`), Three.js viewer (`static/`), and OpenFOAM case template (`template/`) |
+| `cad/` | Exported baseline and Bayesian-optimized airbox STL/STEP assemblies |
+| `cola/` | File-based job queue (`pendientes/`, `en_curso/`, `hechos/`, `fallidos/`, `cancelados/`), `config.json`, and runtime logs |
+| `Instalar.bat` | One-time WSL setup (installs OpenFOAM and isolated Python environment `~/airbox_env`) |
+| `Abrir_panel.bat` | Starts the background panel/worker and opens `http://127.0.0.1:8780` |
+| `Apagar_panel.bat` | Cleanly stops the dashboard and active airbox worker processes |
 
-## Uso
+## Usage (Windows + WSL Ubuntu 24.04)
 
-| Para | Haz |
-| --- | --- |
-| Instalar (una vez) | `Instalar.bat`. Instala OpenFOAM y un entorno de Python propio en WSL (~15 min). |
-| Abrir el panel | **Airbox MS9** (acceso directo en esta carpeta) o `Abrir_panel.bat`. Si ya está abierto, solo abre el navegador. |
-| Cerrar el navegador | No pasa nada: el cálculo sigue. |
-| Apagarlo todo | Botón **Apagar** del panel, o `Apagar_panel.bat`. |
+1. **One-time install:** Run `Instalar.bat` (~15 min; installs OpenFOAM and Python dependencies in WSL).
+2. **Launch dashboard:** Double-click `Abrir_panel.bat` (or the `Airbox MS9` shortcut) to open the local panel at `http://127.0.0.1:8780`. Closing the browser tab leaves running CFD jobs intact.
+3. **Stop everything:** Use the **Shutdown** button in the web panel or run `Apagar_panel.bat`.
 
-## Convivencia con ROS 2 Jazzy e Isaac Sim
+### Notes & Troubleshooting
 
-- **Puertos:** el panel usa el 8780 y no abre ningún otro. No usa DDS ni Zenoh (7447/7448).
-- **GPU:** OpenFOAM no la usa; Isaac Sim la tiene entera.
-- **CPU:** OpenFOAM corre con prioridad mínima (`nice 19`), así que ROS 2 en WSL va siempre antes.
-  Isaac Sim corre en Windows, que no ve esa prioridad. Por eso el panel detecta Isaac Sim (y el trabajador, ROS 2)
-  y calcula **menos casos a la vez**: por defecto 2 con el PC libre y 1 con Isaac Sim o ROS 2 abiertos.
-- **Resultados comparables:** todos los casos se mallan y calculan con el **mismo número de procesos**
-  (4 por defecto), porque repartir el dominio de otra forma cambia ligeramente la malla y la pérdida (~1–3 %).
-  La carga del PC solo cambia cuántos casos van a la vez y lo que tardan, nunca el resultado.
-  No cambies «Procesos por caso» en mitad de un estudio.
-- **Experimentos sensibles al tiempo** (métricas de navegación, factor de tiempo real…): marca
-  «No empezar casos nuevos mientras Isaac Sim esté abierto» o pulsa «Parar al acabar el caso».
-- **Memoria:** un caso en malla gruesa usa ~1 GB; en malla fina, 3–4 GB. Comparte la memoria de WSL con ROS 2.
-  El panel muestra la RAM libre de Windows y de WSL.
-- **Software:** el entorno de Python está aislado (`~/airbox_env`) y no toca `/opt/ros` ni el Python de ROS 2.
-- **Parar:** «Detener ya» y «Apagar» solo matan el árbol de procesos del airbox, nunca ROS 2 ni Isaac Sim.
-
-## Carpetas
-
-| Carpeta | Contenido |
-| --- | --- |
-| `app\` | Código: panel (Windows), trabajador, geometría (CadQuery), malla y cálculo (OpenFOAM), post-proceso |
-| `cola\pendientes\`, `en_curso\`, `hechos\`, `fallidos\`, `cancelados\` | Los casos y sus resultados (JSON) |
-| `cola\config.json` | Procesos normal / compartido, pausa con Isaac Sim y distribución de WSL detectada |
-| `cola\lanzador.log`, `trabajador.log`, `panel.log` | Registros |
-
-Los casos se calculan en el disco de Linux (`~/ms_airbox` en WSL), mucho más rápido que `C:`.
-Cada vez que arranca el trabajador se copia el código de `app\` a WSL, así que Claude puede actualizarlo sin reinstalar.
-
-## Primer caso: comprobación
-
-Caso de referencia `D_ref` (variante D, malla gruesa, 4 procesos), calculado en este PC el 19/11/2026:
-**58,3 Pa** con mezcla y **36,7 Pa** hasta la mariposa (295 661 celdas, 12,5 min con Isaac Sim y ROS 2 abiertos).
-Con 2 procesos daba 56,8 y 36,2 Pa: es la diferencia que provoca cambiar el reparto, y por eso ahora es fijo.
-
-## Si algo falla
-
-- **No se abre el panel:** mira `cola\panel.log`.
-- **El trabajador no arranca («Detenido»):** mira `cola\trabajador.log`. Si dice que falta la instalación, ejecuta `Instalar.bat`.
-- **MPI:** al arrancar, el trabajador prueba `mpirun` y aplica la configuración que funcione (en este PC hay que
-  desactivar las extensiones de GPU de `hwloc`). Si ninguna funciona, calcula en serie; detalle en `cola\mpi_test.log`.
-- **Python:** se usa `C:\isaacsim\kit\python\python.exe`; si no existe, `C:\Python314\python.exe`.
-- `app\arrancar_panel.sh` es de una versión anterior y se puede borrar.
+- **Consistent MPI decomposition:** Keep **Processes per case** fixed (default: `4`) throughout a study—changing domain decomposition alters `snappyHexMesh` slightly (~1–3% pressure-drop variation).
+- **WSL filesystem speed:** Cases are meshed and solved on the Linux filesystem (`~/ms_airbox` inside WSL) rather than `/mnt/c` for I/O performance.
+- **Memory budget:** Expect ~1 GB RAM per coarse-mesh case and 3–4 GB RAM per fine-mesh case inside WSL.
+- **Logs:** Check `cola/panel.log`, `cola/trabajador.log`, `cola/lanzador.log`, and `cola/mpi_test.log` if the dashboard, worker, or `mpirun` encounters an issue.
